@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LINE 禮物打單工具（I 欄移至 H 欄）</title>
+  <!-- SheetJS：支援讀取 xlsx / xls / xlsm / xlsb / ods / csv 並匯出 xlsx -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --line-green: #06C755;
+      --line-green-dark: #05a847;
+      --bg: #f5f7fa;
+      --card: #ffffff;
+      --text: #1f2937;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft JhengHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+    .card {
+      background: var(--card);
+      border-radius: 14px;
+      padding: 28px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.06);
+      margin-bottom: 20px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 24px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .badge {
+      background: var(--line-green);
+      color: #fff;
+      font-size: 12px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    .desc {
+      margin: 0 0 22px;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.6;
+    }
+    .drop-zone {
+      border: 2px dashed #cbd5e1;
+      border-radius: 12px;
+      padding: 40px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      background: #fafcff;
+    }
+    .drop-zone:hover, .drop-zone.dragover {
+      border-color: var(--line-green);
+      background: #f0fdf4;
+    }
+    .drop-zone strong {
+      display: block;
+      font-size: 16px;
+      margin-bottom: 6px;
+    }
+    .drop-zone span {
+      font-size: 13px;
+      color: var(--muted);
+    }
+    #fileInput { display: none; }
+
+    .actions {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 20px;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .btn {
+      border: none;
+      border-radius: 8px;
+      padding: 10px 18px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    .btn-primary {
+      background: var(--line-green);
+      color: #fff;
+    }
+    .btn-primary:hover { background: var(--line-green-dark); }
+    .btn-secondary {
+      background: #e5e7eb;
+      color: var(--text);
+    }
+    .btn-secondary:hover { background: #d1d5db; }
+    .btn-sm {
+      padding: 6px 12px;
+      font-size: 13px;
+    }
+
+    .file-item {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin-top: 14px;
+    }
+    .file-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .file-name {
+      font-weight: 600;
+      font-size: 15px;
+    }
+    .file-meta {
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    .status-ok { color: #15803d; font-weight: 600; }
+    .status-err { color: #b91c1c; font-weight: 600; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 12px;
+      font-size: 13px;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      text-align: left;
+    }
+    th {
+      background: #f9fafb;
+      font-weight: 600;
+    }
+    .highlight {
+      color: #15803d;
+      font-weight: 600;
+      font-family: Consolas, monospace;
+    }
+    .empty-note {
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 10px;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1>LINE 禮物打單工具 <span class="badge">本機離線處理</span></h1>
+      <p class="desc">
+        自動檢查 <strong>I 欄（規格管理代碼）</strong>：若包含數字，將該代碼移至 <strong>H 欄（賣家商品代碼）</strong> 並清空 I 欄，以文字格式保留避免變科學記號，統一匯出為 <strong>.xlsx</strong>。
+      </p>
+
+      <div id="dropZone" class="drop-zone">
+        <strong>點擊選擇檔案，或將檔案拖曳至此（可一次選取多檔）</strong>
+        <span>支援格式：.xlsx / .xls / .xlsm / .xlsb / .ods / .csv</span>
+        <input
+          type="file"
+          id="fileInput"
+          multiple
+          accept=".xlsx,.xls,.xlsm,.xlsb,.ods,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+        />
+      </div>
+
+      <div id="batchActions" class="actions hidden">
+        <div id="summaryText" style="font-size: 14px; color: var(--muted);"></div>
+        <div style="display: flex; gap: 10px;">
+          <button id="clearBtn" class="btn btn-secondary">清空清單</button>
+          <button id="downloadAllBtn" class="btn btn-primary">全部下載 (.xlsx)</button>
+        </div>
+      </div>
+
+      <div id="resultList"></div>
+    </div>
+  </div>
+
+  <script>
+    const dropZone = document.getElementById("dropZone");
+    const fileInput = document.getElementById("fileInput");
+    const resultList = document.getElementById("resultList");
+    const batchActions = document.getElementById("batchActions");
+    const summaryText = document.getElementById("summaryText");
+    const downloadAllBtn = document.getElementById("downloadAllBtn");
+    const clearBtn = document.getElementById("clearBtn");
+
+    let processedFiles = [];
+
+    // 點擊與拖曳事件
+    dropZone.addEventListener("click", () => fileInput.click());
+    dropZone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropZone.classList.add("dragover");
+    });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+    dropZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("dragover");
+      handleFiles(e.dataTransfer.files);
+    });
+    fileInput.addEventListener("change", (e) => {
+      handleFiles(e.target.files);
+      fileInput.value = "";
+    });
+
+    clearBtn.addEventListener("click", () => {
+      processedFiles = [];
+      resultList.innerHTML = "";
+      batchActions.classList.add("hidden");
+    });
+
+    downloadAllBtn.addEventListener("click", () => {
+      processedFiles.forEach((item) => {
+        if (item.workbook) {
+          XLSX.writeFile(item.workbook, item.outputName, { bookType: "xlsx" });
+        }
+      });
+    });
+
+    function buildOutputName(originalName) {
+      const baseName = originalName.replace(/\.[^/.]+$/, "");
+      const newBase = baseName.includes("尚未處理")
+        ? baseName.replace("尚未處理", "已處理")
+        : `${baseName}_已處理`;
+      return `${newBase}.xlsx`;
+    }
+
+    function cellToString(cell) {
+      if (!cell || cell.v === undefined || cell.v === null) return "";
+      if (typeof cell.v === "number") {
+        // 避免整數出現小數點，並維持完整數字字串
+        return Number.isInteger(cell.v) ? String(cell.v) : String(cell.v).trim();
+      }
+      return String(cell.v).trim();
+    }
+
+    async function processSingleFile(file) {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(buffer, { type: "array" });
+
+      const firstSheetName = workbook.SheetNames[0];
+      const ws = workbook.Sheets[firstSheetName];
+      const range = XLSX.utils.decode_range(ws["!ref"] || "A1");
+
+      const changes = [];
+      const COL_A = 0; // 訂單編號
+      const COL_D = 3; // 商品名稱
+      const COL_H = 7; // 賣家商品代碼
+      const COL_I = 8; // 規格管理代碼
+
+      // 從第 2 列（index 1）開始處理，跳過標題列
+      for (let r = range.s.r + 1; r <= range.e.r; r++) {
+        const addrI = XLSX.utils.encode_cell({ r, c: COL_I });
+        const cellI = ws[addrI];
+        const valI = cellToString(cellI);
+
+        // 判斷 I 欄是否包含數字
+        if (valI && /\d/.test(valI)) {
+          const addrH = XLSX.utils.encode_cell({ r, c: COL_H });
+          const addrA = XLSX.utils.encode_cell({ r, c: COL_A });
+          const addrD = XLSX.utils.encode_cell({ r, c: COL_D });
+
+          const oldH = cellToString(ws[addrH]);
+          const orderId = cellToString(ws[addrA]);
+          const productName = cellToString(ws[addrD]);
+
+          // 以文字格式寫入 H 欄，防止長代碼變成科學記號
+          ws[addrH] = { t: "s", v: valI, z: "@" };
+          // 清空 I 欄
+          delete ws[addrI];
+
+          changes.push({
+            row: r + 1,
+            orderId,
+            productName,
+            oldH,
+            movedVal: valI
+          });
+        }
+      }
+
+      return {
+        originalName: file.name,
+        outputName: buildOutputName(file.name),
+        sheetName: firstSheetName,
+        totalRows: Math.max(0, range.e.r - range.s.r),
+        changes,
+        workbook
+      };
+    }
+
+    async function handleFiles(fileList) {
+      const files = Array.from(fileList);
+      if (!files.length) return;
+
+      for (const file of files) {
+        try {
+          const result = await processSingleFile(file);
+          processedFiles.push(result);
+        } catch (err) {
+          processedFiles.push({
+            originalName: file.name,
+            error: err.message || "檔案讀取失敗"
+          });
+        }
+      }
+      renderResults();
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderResults() {
+      resultList.innerHTML = "";
+      const successCount = processedFiles.filter((f) => !f.error).length;
+      const totalMoved = processedFiles.reduce((sum, f) => sum + (f.changes ? f.changes.length : 0), 0);
+
+      summaryText.textContent = `已處理 ${successCount} 個檔案，共移動 ${totalMoved} 筆代碼`;
+      batchActions.classList.toggle("hidden", processedFiles.length === 0);
+
+      processedFiles.forEach((item, idx) => {
+        const div = document.createElement("div");
+        div.className = "file-item";
+
+        if (item.error) {
+          div.innerHTML = `
+            <div class="file-header">
+              <div>
+                <div class="file-name">${escapeHtml(item.originalName)}</div>
+                <div class="file-meta status-err">處理失敗：${escapeHtml(item.error)}</div>
+              </div>
+            </div>
+          `;
+          resultList.appendChild(div);
+          return;
+        }
+
+        const previewRows = item.changes.slice(0, 50).map((c) => `
+          <tr>
+            <td>第 ${c.row} 列</td>
+            <td>${escapeHtml(c.orderId || "-")}</td>
+            <td>${escapeHtml(c.productName || "-")}</td>
+            <td>${escapeHtml(c.oldH || "（空白）")}</td>
+            <td class="highlight">${escapeHtml(c.movedVal)}</td>
+          </tr>
+        `).join("");
+
+        const tableHtml = item.changes.length > 0
+          ? `
+            <table>
+              <thead>
+                <tr>
+                  <th style="width: 80px;">列號</th>
+                  <th>訂單編號 (A)</th>
+                  <th>商品名稱 (D)</th>
+                  <th>原 H 欄</th>
+                  <th>已移入 H 欄（原 I 欄）</th>
+                </tr>
+              </thead>
+              <tbody>${previewRows}</tbody>
+            </table>
+            ${item.changes.length > 50 ? `<div class="empty-note">※ 僅顯示前 50 筆預覽，實際匯出檔案已完整處理全部 ${item.changes.length} 筆。</div>` : ""}
+          `
+          : `<div class="empty-note">此檔案 I 欄沒有包含數字的儲存格，原樣轉換為 .xlsx。</div>`;
+
+        div.innerHTML = `
+          <div class="file-header">
+            <div>
+              <div class="file-name">${escapeHtml(item.originalName)} → ${escapeHtml(item.outputName)}</div>
+              <div class="file-meta">
+                工作表：${escapeHtml(item.sheetName)} ｜ 資料共 ${item.totalRows} 筆 ｜
+                <span class="status-ok">移動 ${item.changes.length} 筆</span>
+              </div>
+            </div>
+            <button class="btn btn-primary btn-sm" data-idx="${idx}">下載 .xlsx</button>
+          </div>
+          ${tableHtml}
+        `;
+
+        div.querySelector("button").addEventListener("click", () => {
+          XLSX.writeFile(item.workbook, item.outputName, { bookType: "xlsx" });
+        });
+
+        resultList.appendChild(div);
+      });
+    }
+  </script>
+</body>
+</html>
