@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LINE 禮物打單工具（I 欄移至 H 欄）</title>
+  <title>LINE 禮物打單工具（I 欄移至 H 欄 & M 欄價格計算）</title>
   <!-- SheetJS：支援讀取 xlsx / xls / xlsm / xlsb / ods / csv 並匯出 xlsx -->
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <style>
@@ -25,7 +25,7 @@
       color: var(--text);
     }
     .container {
-      max-width: 960px;
+      max-width: 1040px;
       margin: 0 auto;
     }
     .card {
@@ -54,7 +54,7 @@
       margin: 0 0 22px;
       color: var(--muted);
       font-size: 14px;
-      line-height: 1.6;
+      line-height: 1.7;
     }
     .drop-zone {
       border: 2px dashed #cbd5e1;
@@ -157,6 +157,14 @@
       font-weight: 600;
       font-family: Consolas, monospace;
     }
+    .price-highlight {
+      color: #0369a1;
+      font-weight: 600;
+      font-family: Consolas, monospace;
+    }
+    .muted-cell {
+      color: var(--muted);
+    }
     .empty-note {
       font-size: 13px;
       color: var(--muted);
@@ -170,7 +178,8 @@
     <div class="card">
       <h1>LINE 禮物打單工具 <span class="badge">本機離線處理</span></h1>
       <p class="desc">
-        自動檢查 <strong>I 欄（規格管理代碼）</strong>：若包含數字，將該代碼移至 <strong>H 欄（賣家商品代碼）</strong> 並清空 I 欄，以文字格式保留避免變科學記號，統一匯出為 <strong>.xlsx</strong>。
+        1. 若 <strong>I 欄（規格管理代碼）</strong> 包含數字，將該代碼移至 <strong>H 欄（賣家商品代碼）</strong> 並清空 I 欄，以文字格式保留避免變科學記號。<br />
+        2. 自動更新 <strong>M 欄（價格）</strong> = <strong>原 M 欄（價格） − N 欄（每個商品的折扣） − Q 欄（訂單優惠券折抵金額）</strong>，統一匯出為 <strong>.xlsx</strong>。
       </p>
 
       <div id="dropZone" class="drop-zone">
@@ -255,6 +264,17 @@
       return String(cell.v).trim();
     }
 
+    function parseNumber(cell) {
+      if (!cell || cell.v === undefined || cell.v === null) return null;
+      if (typeof cell.v === "number") {
+        return Number.isFinite(cell.v) ? cell.v : null;
+      }
+      const cleaned = String(cell.v).replace(/,/g, "").trim();
+      if (cleaned === "") return null;
+      const num = Number(cleaned);
+      return Number.isFinite(num) ? num : null;
+    }
+
     async function processSingleFile(file) {
       const buffer = await file.arrayBuffer();
       const workbook = XLSX.read(buffer, { type: "array" });
@@ -264,38 +284,73 @@
       const range = XLSX.utils.decode_range(ws["!ref"] || "A1");
 
       const changes = [];
-      const COL_A = 0; // 訂單編號
-      const COL_D = 3; // 商品名稱
-      const COL_H = 7; // 賣家商品代碼
-      const COL_I = 8; // 規格管理代碼
+      let codeMovedCount = 0;
+      let priceAdjustedCount = 0;
+
+      const COL_A = 0;  // 訂單編號
+      const COL_D = 3;  // 商品名稱
+      const COL_H = 7;  // 賣家商品代碼
+      const COL_I = 8;  // 規格管理代碼
+      const COL_M = 12; // 價格
+      const COL_N = 13; // 每個商品的折扣
+      const COL_Q = 16; // 訂單優惠券折抵金額
 
       // 從第 2 列（index 1）開始處理，跳過標題列
       for (let r = range.s.r + 1; r <= range.e.r; r++) {
+        const addrA = XLSX.utils.encode_cell({ r, c: COL_A });
+        const addrD = XLSX.utils.encode_cell({ r, c: COL_D });
+        const addrH = XLSX.utils.encode_cell({ r, c: COL_H });
         const addrI = XLSX.utils.encode_cell({ r, c: COL_I });
-        const cellI = ws[addrI];
-        const valI = cellToString(cellI);
+        const addrM = XLSX.utils.encode_cell({ r, c: COL_M });
+        const addrN = XLSX.utils.encode_cell({ r, c: COL_N });
+        const addrQ = XLSX.utils.encode_cell({ r, c: COL_Q });
 
-        // 判斷 I 欄是否包含數字
+        const orderId = cellToString(ws[addrA]);
+        const productName = cellToString(ws[addrD]);
+
+        // 1. 檢查並移動 I 欄代碼至 H 欄
+        const valI = cellToString(ws[addrI]);
+        const oldH = cellToString(ws[addrH]);
+        let codeMoved = false;
+
         if (valI && /\d/.test(valI)) {
-          const addrH = XLSX.utils.encode_cell({ r, c: COL_H });
-          const addrA = XLSX.utils.encode_cell({ r, c: COL_A });
-          const addrD = XLSX.utils.encode_cell({ r, c: COL_D });
-
-          const oldH = cellToString(ws[addrH]);
-          const orderId = cellToString(ws[addrA]);
-          const productName = cellToString(ws[addrD]);
-
-          // 以文字格式寫入 H 欄，防止長代碼變成科學記號
           ws[addrH] = { t: "s", v: valI, z: "@" };
-          // 清空 I 欄
           delete ws[addrI];
+          codeMoved = true;
+          codeMovedCount++;
+        }
 
+        // 2. 計算 M 欄價格 = 原 M 欄價格 - N 欄每個商品的折扣 - Q 欄訂單優惠券折抵金額
+        const origM = parseNumber(ws[addrM]);
+        const discountN = parseNumber(ws[addrN]) ?? 0;
+        const couponQ = parseNumber(ws[addrQ]) ?? 0;
+        let priceAdjusted = false;
+        let newM = origM;
+
+        if (origM !== null) {
+          // 避免浮點數誤差（如 100.1 - 0.2）
+          newM = Math.round((origM - discountN - couponQ) * 10000) / 10000;
+          ws[addrM] = { t: "n", v: newM };
+
+          if (newM !== origM) {
+            priceAdjusted = true;
+            priceAdjustedCount++;
+          }
+        }
+
+        if (codeMoved || priceAdjusted) {
           changes.push({
             row: r + 1,
             orderId,
             productName,
+            codeMoved,
             oldH,
-            movedVal: valI
+            movedVal: valI,
+            priceAdjusted,
+            origM,
+            discountN,
+            couponQ,
+            newM
           });
         }
       }
@@ -305,6 +360,8 @@
         outputName: buildOutputName(file.name),
         sheetName: firstSheetName,
         totalRows: Math.max(0, range.e.r - range.s.r),
+        codeMovedCount,
+        priceAdjustedCount,
         changes,
         workbook
       };
@@ -339,9 +396,10 @@
     function renderResults() {
       resultList.innerHTML = "";
       const successCount = processedFiles.filter((f) => !f.error).length;
-      const totalMoved = processedFiles.reduce((sum, f) => sum + (f.changes ? f.changes.length : 0), 0);
+      const totalMoved = processedFiles.reduce((sum, f) => sum + (f.codeMovedCount || 0), 0);
+      const totalPriceAdj = processedFiles.reduce((sum, f) => sum + (f.priceAdjustedCount || 0), 0);
 
-      summaryText.textContent = `已處理 ${successCount} 個檔案，共移動 ${totalMoved} 筆代碼`;
+      summaryText.textContent = `已處理 ${successCount} 個檔案，共移動 ${totalMoved} 筆代碼、調整 ${totalPriceAdj} 筆價格`;
       batchActions.classList.toggle("hidden", processedFiles.length === 0);
 
       processedFiles.forEach((item, idx) => {
@@ -361,33 +419,43 @@
           return;
         }
 
-        const previewRows = item.changes.slice(0, 50).map((c) => `
-          <tr>
-            <td>第 ${c.row} 列</td>
-            <td>${escapeHtml(c.orderId || "-")}</td>
-            <td>${escapeHtml(c.productName || "-")}</td>
-            <td>${escapeHtml(c.oldH || "（空白）")}</td>
-            <td class="highlight">${escapeHtml(c.movedVal)}</td>
-          </tr>
-        `).join("");
+        const previewRows = item.changes.slice(0, 50).map((c) => {
+          const codeCell = c.codeMoved
+            ? `${escapeHtml(c.oldH || "（空白）")} → <span class="highlight">${escapeHtml(c.movedVal)}</span>`
+            : `<span class="muted-cell">無變更</span>`;
+
+          const priceCell = c.priceAdjusted
+            ? `${escapeHtml(c.origM)} - ${escapeHtml(c.discountN)} - ${escapeHtml(c.couponQ)} → <span class="price-highlight">${escapeHtml(c.newM)}</span>`
+            : `<span class="muted-cell">${c.origM !== null ? escapeHtml(c.origM) + "（無折抵）" : "-"}</span>`;
+
+          return `
+            <tr>
+              <td>第 ${c.row} 列</td>
+              <td>${escapeHtml(c.orderId || "-")}</td>
+              <td>${escapeHtml(c.productName || "-")}</td>
+              <td>${codeCell}</td>
+              <td>${priceCell}</td>
+            </tr>
+          `;
+        }).join("");
 
         const tableHtml = item.changes.length > 0
           ? `
             <table>
               <thead>
                 <tr>
-                  <th style="width: 80px;">列號</th>
+                  <th style="width: 75px;">列號</th>
                   <th>訂單編號 (A)</th>
                   <th>商品名稱 (D)</th>
-                  <th>原 H 欄</th>
-                  <th>已移入 H 欄（原 I 欄）</th>
+                  <th>H 欄代碼異動（原 I 欄）</th>
+                  <th>M 欄價格計算（M - N - Q）</th>
                 </tr>
               </thead>
               <tbody>${previewRows}</tbody>
             </table>
-            ${item.changes.length > 50 ? `<div class="empty-note">※ 僅顯示前 50 筆預覽，實際匯出檔案已完整處理全部 ${item.changes.length} 筆。</div>` : ""}
+            ${item.changes.length > 50 ? `<div class="empty-note">※ 僅顯示前 50 筆預覽，實際匯出檔案已完整處理全部 ${item.changes.length} 筆異動。</div>` : ""}
           `
-          : `<div class="empty-note">此檔案 I 欄沒有包含數字的儲存格，原樣轉換為 .xlsx。</div>`;
+          : `<div class="empty-note">此檔案沒有需要移動的代碼或需要折抵的價格，已更新並轉換為 .xlsx。</div>`;
 
         div.innerHTML = `
           <div class="file-header">
@@ -395,7 +463,7 @@
               <div class="file-name">${escapeHtml(item.originalName)} → ${escapeHtml(item.outputName)}</div>
               <div class="file-meta">
                 工作表：${escapeHtml(item.sheetName)} ｜ 資料共 ${item.totalRows} 筆 ｜
-                <span class="status-ok">移動 ${item.changes.length} 筆</span>
+                <span class="status-ok">移動 ${item.codeMovedCount} 筆代碼、調整 ${item.priceAdjustedCount} 筆價格</span>
               </div>
             </div>
             <button class="btn btn-primary btn-sm" data-idx="${idx}">下載 .xlsx</button>
